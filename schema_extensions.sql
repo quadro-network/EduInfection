@@ -1,0 +1,4 @@
+-- Superseded by dumpeduinfection_bot.sql (full schema + seed data in one file).
+-- Kept only as a pointer; do not apply this file on a fresh install.
+--
+--   sudo mysql eduinfection_bot < dumpeduinfection_bot.sql

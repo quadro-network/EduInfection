@@ -1,0 +1,1 @@
+"""EduInfection Telegram bot."""

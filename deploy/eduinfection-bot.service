@@ -1,0 +1,17 @@
+[Unit]
+Description=EduInfection Telegram Bot
+After=network-online.target mariadb.service llama-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=super
+Group=super
+WorkingDirectory=/home/super/developer/telegram_bot
+ExecStart=/home/super/developer/telegram_bot/.venv/bin/python -m bot.main
+Restart=always
+RestartSec=5
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

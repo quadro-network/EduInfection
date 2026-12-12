@@ -1,0 +1,60 @@
+# Secrets and local settings (*.example templates are committed)
+*.local.md
+.env
+.env.local
+.env.shared
+.env.*.local
+.env.example
+.env.shared.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# TTS cache and media
+audio_cache/
+*.mp3
+*.ogg
+*.wav
+
+# LLM models (large files)
+*.gguf
+models/
+
+# Extra DB dumps (canonical schema+data: dumpeduinfection_bot.sql)
+dump-*.sql
+*.sql.bak
+*.sql.gz
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temp files
+*.log
+logs/
+tmp/
+temp/
+.cache/
+*.tmp
+google_ai.html
+
+# Docker volumes / local data
+mariadb_data/

@@ -1,0 +1,24 @@
+# Optional: a separate MariaDB for development.
+# On the server the bot uses the already installed MariaDB — compose is not required.
+#   docker compose up -d mariadb
+
+services:
+  mariadb:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: marsel3w_bot_eng
+      MYSQL_USER: edubot
+      MYSQL_PASSWORD: change_me
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ../EduInfection/marsel3w_bot_eng.sql:/docker-entrypoint-initdb.d/01_dump.sql:ro
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+
+volumes:
+  mariadb_data:
