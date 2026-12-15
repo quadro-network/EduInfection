@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,12 +32,22 @@ def parse_ctx(data: str | None) -> tuple[str, int, int] | None:
     return kind, int(page), int(word_id)
 
 
+def _highlight_term(sentence: str, term: str) -> str:
+    escaped = h(sentence)
+    return re.sub(re.escape(h(term)), lambda m: f"<b>{m.group(0)}</b>", escaped, flags=re.IGNORECASE)
+
+
 def word_card_text(word: WordView, prefix: str = "", lang: str = "en") -> str:
     title = f"<b>{h(word.term)}</b>"
     if word.transcription:
         title += f"  <i>{h(word.transcription)}</i>"
     lines = [prefix, title] if prefix else [title]
     lines.append(f"{t(lang, 'word.translation_prefix')} {h(word.translation)}")
+    if word.example:
+        lines.append("")
+        lines.append(f"🇬🇧 <i>{_highlight_term(word.example, word.term)}</i>")
+        if word.example_translation:
+            lines.append(f"{t(lang, 'word.translation_prefix')} {h(word.example_translation)}")
     lines.append("")
     if not word.in_list:
         lines.append(t(lang, "word.not_in_list"))

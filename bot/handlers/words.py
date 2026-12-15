@@ -16,6 +16,7 @@ from bot.services.audio import send_cached_voice
 from bot.services.voice import edge_voice
 from bot.services.textutil import CYRILLIC, LATIN, collapse_spaces, h
 from bot.services.words import (
+    WordView,
     add_to_list,
     create_own_word,
     find_word_by_term,
@@ -168,49 +169,66 @@ async def edit_translation_save(message: Message, state: FSMContext, session: As
 
 # --- add word ---------------------------------------------------------------
 
+BATCH_MAX = 30
+
 
 async def _send_word_voice(message: Message, term: str, user: User) -> None:
     await send_cached_voice(message.bot, message.chat.id, term, f"🔊 {h(term)}", voice=edge_voice(user))
 
 
-async def _add_term(message: Message, state: FSMContext, session: AsyncSession, user: User, raw: str) -> None:
-    term = collapse_spaces(raw)
+def _split_terms(raw: str) -> list[str]:
+    parts = [collapse_spaces(part) for part in (raw or "").split(";")]
+    seen: set[str] = set()
+    terms: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        key = part.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        terms.append(part)
+    return terms
+
+
+async def _add_one_term(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    user: User,
+    term: str,
+    *,
+    allow_manual: bool,
+) -> tuple[str, WordView | None]:
+    """Returns (status, view_or_none). status: added|already|created|manual|invalid."""
     lang = lang_of(user)
     if not 1 <= len(term) <= 100:
-        await message.answer(t(lang, "word.term_len"))
-        return
+        return "invalid", None
     if not LATIN.search(term) or CYRILLIC.search(term):
-        await message.answer(t(lang, "word.send_english"))
-        return
+        return "invalid", None
 
     existing = await find_word_by_term(session, user.id, term, lang)
     if existing is not None:
         link = await get_link(session, user.id, existing.id)
         if link is None:
             await add_to_list(session, user.id, existing.id, source="own", lang=lang)
-            prefix = t(lang, "word.added_prefix")
+            status = "added"
         else:
-            prefix = t(lang, "word.already_prefix")
+            status = "already"
         if not existing.transcription:
             ipa = await lookup.fetch_transcription(term)
             if ipa:
                 await set_transcription(session, existing.id, ipa, lang)
         view = await get_word_view(session, user.id, existing.id, lang)
-        await message.answer(word_card_text(view, prefix, lang), reply_markup=word_card_keyboard(view, "m", 0, lang))
-        await _send_word_voice(message, view.term, user)
-        return
+        return status, view
 
-    progress = await message.answer(t(lang, "word.translating", word=h(term)))
     result = await lookup.lookup_word(term, lang)
     if result.translation is None:
-        await state.set_state(AddWord.manual_translation)
-        await state.update_data(term=term, transcription=result.transcription, glosses=result.glosses)
-        await safe_edit(
-            progress,
-            t(lang, "word.manual_translation", word=h(term)),
-            cancel_keyboard(lang),
-        )
-        return
+        if allow_manual:
+            await state.set_state(AddWord.manual_translation)
+            await state.update_data(term=term, transcription=result.transcription, glosses=result.glosses)
+            return "manual", None
+        return "manual", None
 
     word = await create_own_word(
         session,
@@ -222,12 +240,90 @@ async def _add_term(message: Message, state: FSMContext, session: AsyncSession, 
         glosses=result.glosses,
     )
     view = await get_word_view(session, user.id, word.id, lang)
-    await safe_edit(
-        progress,
-        word_card_text(view, t(lang, "word.added_prefix"), lang),
-        word_card_keyboard(view, "m", 0, lang),
-    )
-    await _send_word_voice(message, view.term, user)
+    return "created", view
+
+
+async def _add_term(message: Message, state: FSMContext, session: AsyncSession, user: User, raw: str) -> None:
+    lang = lang_of(user)
+    terms = _split_terms(raw)
+    if not terms:
+        await message.answer(t(lang, "word.term_len"))
+        return
+
+    if len(terms) == 1:
+        term = terms[0]
+        if not 1 <= len(term) <= 100:
+            await message.answer(t(lang, "word.term_len"))
+            return
+        if not LATIN.search(term) or CYRILLIC.search(term):
+            await message.answer(t(lang, "word.send_english"))
+            return
+        existing = await find_word_by_term(session, user.id, term, lang)
+        progress = None if existing is not None else await message.answer(t(lang, "word.translating", word=h(term)))
+        status, view = await _add_one_term(message, state, session, user, term, allow_manual=True)
+        if status == "invalid":
+            await message.answer(t(lang, "word.send_english"))
+            return
+        if status == "manual":
+            text = t(lang, "word.manual_translation", word=h(term))
+            if progress is not None:
+                await safe_edit(progress, text, cancel_keyboard(lang))
+            else:
+                await message.answer(text, reply_markup=cancel_keyboard(lang))
+            return
+        if view is None:
+            await message.answer(t(lang, "common.word_missing"))
+            return
+        prefix = t(lang, "word.already_prefix" if status == "already" else "word.added_prefix")
+        card = word_card_text(view, prefix, lang)
+        markup = word_card_keyboard(view, "m", 0, lang)
+        if progress is not None:
+            await safe_edit(progress, card, markup)
+        else:
+            await message.answer(card, reply_markup=markup)
+        await _send_word_voice(message, view.term, user)
+        return
+
+    if len(terms) > BATCH_MAX:
+        await message.answer(t(lang, "word.batch_limit", max=BATCH_MAX))
+        return
+
+    progress = await message.answer(t(lang, "word.batch_progress", current=0, total=len(terms)))
+    added: list[str] = []
+    already: list[str] = []
+    failed: list[str] = []
+    last_view = None
+
+    for index, term in enumerate(terms, start=1):
+        status, view = await _add_one_term(message, state, session, user, term, allow_manual=False)
+        if status in {"added", "created"}:
+            added.append(term)
+            last_view = view or last_view
+        elif status == "already":
+            already.append(term)
+            last_view = view or last_view
+        else:
+            failed.append(term)
+        if index == 1 or index == len(terms) or index % 5 == 0:
+            await safe_edit(progress, t(lang, "word.batch_progress", current=index, total=len(terms)))
+
+    lines = [t(lang, "word.batch_done", added=len(added), already=len(already), failed=len(failed))]
+    if added:
+        lines.append(t(lang, "word.batch_added_list", words=", ".join(added[:15]) + ("…" if len(added) > 15 else "")))
+    if already:
+        lines.append(
+            t(lang, "word.batch_already_list", words=", ".join(already[:15]) + ("…" if len(already) > 15 else ""))
+        )
+    if failed:
+        lines.append(
+            t(lang, "word.batch_failed_list", words=", ".join(failed[:15]) + ("…" if len(failed) > 15 else ""))
+        )
+    await safe_edit(progress, "\n".join(lines))
+    if last_view is not None:
+        await message.answer(
+            word_card_text(last_view, t(lang, "word.added_prefix"), lang),
+            reply_markup=word_card_keyboard(last_view, "m", 0, lang),
+        )
 
 
 @router.message(AddWord.term, F.text)

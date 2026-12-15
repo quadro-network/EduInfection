@@ -7,6 +7,9 @@
 .env.example
 .env.shared.example
 
+.md
+
+
 # Python
 .venv/
 venv/
@@ -25,6 +28,8 @@ htmlcov/
 
 # TTS cache and media
 audio_cache/
+assets/audio/**
+!assets/audio/.gitkeep
 *.mp3
 *.ogg
 *.wav

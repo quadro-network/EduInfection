@@ -69,6 +69,31 @@ class WordView:
     in_list: bool
     is_own: bool
     is_favorite: bool
+    example: str | None = None
+    example_translation: str | None = None
+
+
+def _gloss_from_example(term: str, example_tr: str | None) -> str | None:
+    """Pull a short gloss from curated examples like 'Term — definition…'."""
+    if not example_tr:
+        return None
+    text = " ".join(example_tr.split())
+    for sep in (" — ", " – ", " - "):
+        if sep not in text:
+            continue
+        left, right = text.split(sep, 1)
+        if left.strip().casefold() != term.strip().casefold():
+            continue
+        gloss = right.strip()
+        for ender in (". ", "; ", "!"):
+            idx = gloss.find(ender)
+            if idx > 0:
+                gloss = gloss[:idx]
+                break
+        gloss = gloss.strip(" .")
+        if gloss and gloss.casefold() != term.casefold() and len(gloss) <= 255:
+            return gloss
+    return None
 
 
 def _view(word: Word | WordCn | WordVi, link: UserWord | None) -> WordView:
@@ -80,6 +105,8 @@ def _view(word: Word | WordCn | WordVi, link: UserWord | None) -> WordView:
         in_list=link is not None,
         is_own=link is not None and link.source == "own",
         is_favorite=link is not None and bool(link.is_favorite),
+        example=word.example,
+        example_translation=word.example_translation,
     )
 
 
@@ -119,11 +146,13 @@ async def _heal_placeholder(session: AsyncSession, word: Word | WordCn | WordVi)
     code = _MODEL_LANG[type(word)]
     if not is_placeholder(word) or (code, word.id) in _heal_failed:
         return
-    gloss = await translator.translate_term(word.word, code)
+    gloss = _gloss_from_example(word.word, word.example_translation)
     if gloss is None:
+        gloss = await translator.translate_term(word.word, code)
+    if gloss is None or gloss.strip().casefold() == word.word.strip().casefold():
         _heal_failed.add((code, word.id))
         return
-    word.translation = gloss
+    word.translation = gloss[:255]
     await session.commit()
     logger.info("filled %s gloss for %r: %r", code, word.word, gloss)
 

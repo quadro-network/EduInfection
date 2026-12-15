@@ -1,7 +1,7 @@
 """Play Cards mode: course → lesson → 6 stages + mini-tests.
 
-Game state lives in FSM (key "g"). Each new question deletes the previous
-voice message and scoreboard and sends new ones so the scoreboard stays at the bottom of the chat.
+Game state lives in FSM (key "g"). Each new question replaces the previous
+scoreboard. Voice is on-demand via 🔊 (shared assets, no auto-TTS on card show).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from bot.keyboards.common import cancel_keyboard
 from bot.models import User
 from bot.services import cards as svc
 from bot.services import llm, translator
-from bot.services.audio import send_cached_voice
+from bot.services.audio import send_card_voice
 from bot.services.textutil import collapse_spaces, h, translation_ok
 from bot.services.voice import edge_voice
 from bot.services.words import add_to_list, catalog_lang
@@ -38,7 +38,7 @@ TEST = svc.TEST_STAGE
 ENTRIES_PER_PAGE = 10
 MAX_TILES = 24
 TILES_PER_ROW = 6
-VOICE_STAGES = {1, 2, 4, 5, 6, TEST}
+SOUND_STAGES = {1, 2, 4, 5, 6, TEST}
 
 _locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
@@ -374,7 +374,7 @@ async def _ensure_example(session: AsyncSession, g: dict, word: dict) -> None:
 
 
 async def _next(bot: Bot, chat_id: int, session: AsyncSession, state: FSMContext, g: dict, user: User) -> None:
-    """Next question (or stage summary): clears the previous ones, sends voice and a new scoreboard."""
+    """Next question (or stage summary): clears previous messages, sends text card immediately."""
     g["fb"] = None
     stage = g["stage"]
     finished = g["done"] >= g["total"] if stage == 3 else not g["queue"]
@@ -397,12 +397,7 @@ async def _next(bot: Bot, chat_id: int, session: AsyncSession, state: FSMContext
         g["q"] = q
 
     await _clear(bot, chat_id, g)
-    if stage in VOICE_STAGES:
-        word = _current(g)
-        voice_text = f"{word['term']}. {word['ex']}" if stage == 1 and word.get("ex") else word["term"]
-        voice = await send_cached_voice(bot, chat_id, voice_text, voice=g.get("voice"))
-        if voice is not None:
-            g["msgs"].append(voice.message_id)
+    # No auto-voice: card text (word + example) first; 🔊 loads shared assets on demand.
 
     text, markup = _board(g)
     board = await bot.send_message(chat_id, text, reply_markup=markup)
@@ -638,9 +633,16 @@ async def game_cb(callback: CallbackQuery, state: FSMContext, session: AsyncSess
             await callback.answer(t(lang, "cards.press_next"))
             return
 
-        if action == "s" and stage != 3:
+        if action == "s" and stage in SOUND_STAGES:
             await callback.answer("🔊")
-            voice = await send_cached_voice(bot, chat_id, _current(g)["term"], voice=g.get("voice"))
+            word = _current(g)
+            voice = await send_card_voice(
+                bot,
+                chat_id,
+                word["term"],
+                word.get("ex"),
+                voice=g.get("voice"),
+            )
             if voice is not None:
                 g["msgs"].append(voice.message_id)
                 await state.update_data(g=g)

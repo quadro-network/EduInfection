@@ -175,3 +175,15 @@ class DialogLine(Base):
     text: Mapped[str] = mapped_column(Text)
     translation: Mapped[str | None] = mapped_column(Text, nullable=True)
     voice: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class AudioFileCache(Base):
+    """Telegram file_id for a shared asset under assets/audio (no re-upload)."""
+
+    __tablename__ = "audio_file_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # path relative to assets/audio, e.g. en/sonia/combo/abc_def.mp3
+    storage_key: Mapped[str] = mapped_column(String(255), unique=True)
+    telegram_file_id: Mapped[str] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())

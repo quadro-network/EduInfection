@@ -66,8 +66,13 @@ class Settings(BaseSettings):
     # dictionaryapi.dev (IPA transcription)
     online_lookup_enabled: bool = True
 
-    tts_voice: str = "en-US-JennyNeural"
-    # word TTS is cached here (mp3); sentences are synthesized fresh every time
+    # Default British Neural; per-user gender maps to en-GB Sonia / Ryan
+    tts_voice: str = "en-GB-SoniaNeural"
+    # Shared TTS assets: en/{voice_id}/word|sentence|combo/{hash}.mp3
+    assets_audio_dir: str = str(ROOT_DIR / "assets" / "audio")
+    # Pause between word and sentence inside combo clips (ms)
+    tts_pause_ms: int = 600
+    # Legacy flat cache dir (unused by cards; kept for env compatibility)
     audio_cache_dir: str = str(ROOT_DIR / "audio_cache")
 
     key_attempts_limit: int = 5
